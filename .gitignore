@@ -1,0 +1,36 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+
+# Virtual environments
+venv/
+.env/
+.venv/
+
+# Environment variables / secrets
+.env
+
+# IDE
+.vscode/
+.idea/
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+
+# Spark temporary files
+spark-warehouse/
+metastore_db/
+derby.log
+
+# Jupyter checkpoints
+.ipynb_checkpoints/
+
+# Docker local data
+*.tar
+*.zip

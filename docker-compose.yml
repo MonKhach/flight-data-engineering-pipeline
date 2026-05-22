@@ -1,0 +1,120 @@
+services:
+  # 1. Database for Catalog/Nessie Metadata
+  postgres:
+    image: postgres:16
+    container_name: iceberg_postgres
+    environment:
+      POSTGRES_USER: admin
+      POSTGRES_PASSWORD: password123
+      POSTGRES_DB: catalog_db
+    ports:
+      - "5432:5432"
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+
+  # 2. Project Data Lake (Object Storage)
+  minio:
+    image: minio/minio:latest
+    container_name: flight_minio
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    environment:
+      MINIO_ROOT_USER: admin
+      MINIO_ROOT_PASSWORD: password123
+    volumes:
+      - minio_data:/data
+    command: server /data --console-address ":9001"
+
+  # MinIO Bucket Auto-Creation
+  mc-setup:
+    image: minio/mc:latest
+    depends_on:
+      - minio
+    entrypoint: >
+      /bin/sh -c "
+      sleep 5;
+      /usr/bin/mc alias set local_minio http://minio:9000 admin password123;
+      /usr/bin/mc mb local_minio/flights-raw;
+      /usr/bin/mc mb local_minio/warehouse;
+      exit 0;
+      "
+
+  # 3. Nessie Catalog (Tracks Iceberg Tables and Time Travel)
+  nessie:
+    image: ghcr.io/projectnessie/nessie:0.104.5
+    container_name: iceberg_nessie
+    ports:
+      - "19120:19120"
+    environment:
+      - NESSIE_VERSION_STORE_TYPE=JDBC
+      - QUARKUS_DATASOURCE_DB_KIND=postgresql
+      - QUARKUS_DATASOURCE_JDBC_URL=jdbc:postgresql://postgres:5432/catalog_db
+      - QUARKUS_DATASOURCE_USERNAME=admin
+      - QUARKUS_DATASOURCE_PASSWORD=password123
+    depends_on:
+      - postgres
+
+  # 4. Apache Spark Master Node
+  spark-master:
+    image: apache/spark:3.5.0
+    container_name: spark-master
+    ports:
+      - "8080:8080"
+      - "7077:7077"
+    command: >
+      /opt/spark/bin/spark-class
+      org.apache.spark.deploy.master.Master
+      --host spark-master
+
+  # 5. Apache Spark Worker Node
+  spark-worker:
+    image: apache/spark:3.5.0
+    container_name: spark-worker
+    depends_on:
+      - spark-master
+    command: >
+      /opt/spark/bin/spark-class
+      org.apache.spark.deploy.worker.Worker
+      --cores 2
+      --memory 2G
+      spark://spark-master:7077
+
+  # 6. Automated Flight Data Ingestion Service
+  flight-ingestion:
+    build: ./ingestion
+    container_name: flight_ingestion_service
+    depends_on:
+      - minio
+    volumes:
+      - ./ingestion:/app  
+
+  # 7. Spark Processing Service
+  flight-processing:
+    build: ./processing
+    container_name: flight_processing_service
+    depends_on:
+      - minio
+      - nessie
+      - spark-master
+      - spark-worker
+    volumes:
+      - ./processing:/app
+    command: ["tail", "-f", "/dev/null"]
+  # 8. Dashboard Service
+  dashboard:
+    build: ./dashboard
+    container_name: flight_dashboard
+    ports:
+      - "8501:8501"
+      - "4041:4041"
+    depends_on:
+      - minio
+      - nessie
+      - spark-master
+      - spark-worker
+    volumes:
+      - ./dashboard:/app
+volumes:
+  pg_data:
+  minio_data:
